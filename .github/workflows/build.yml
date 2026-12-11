@@ -68,8 +68,8 @@ jobs:
                   applicationId "com.custom.tabletos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 2
-                  versionName "1.1"
+                  versionCode 3
+                  versionName "1.2"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -134,13 +134,18 @@ jobs:
 
           import android.annotation.SuppressLint
           import android.app.Activity
+          import android.app.role.RoleManager
           import android.content.Context
           import android.content.Intent
+          import android.content.pm.PackageManager
           import android.graphics.Bitmap
           import android.graphics.Canvas
+          import android.graphics.Color
           import android.media.AudioManager
           import android.net.Uri
+          import android.os.Build
           import android.os.Bundle
+          import android.provider.Settings
           import android.util.Base64
           import android.view.View
           import android.view.WindowManager
@@ -160,12 +165,12 @@ jobs:
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                  window.decorView.setBackgroundColor(Color.parseColor("#EAE0D4"))
 
-                  Thread {
-                      appsCache = buildAppsJson()
-                  }.start()
+                  Thread { appsCache = buildAppsJson() }.start()
 
                   webView = WebView(this)
+                  webView.setBackgroundColor(Color.TRANSPARENT)
                   webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
                   setContentView(webView)
 
@@ -189,6 +194,13 @@ jobs:
 
                   webView.addJavascriptInterface(NativeBridge(), "NativeOS")
                   webView.loadUrl("file:///android_asset/index.html")
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  if (::webView.isInitialized) {
+                      webView.evaluateJavascript("if(window.checkDefaultLauncher) window.checkDefaultLauncher();", null)
+                  }
               }
 
               private fun openExternal(url: String) {
@@ -244,6 +256,48 @@ jobs:
               }
 
               inner class NativeBridge {
+                  @JavascriptInterface
+                  fun isDefaultLauncher(): Boolean {
+                      return try {
+                          val intent = Intent(Intent.ACTION_MAIN).apply {
+                              addCategory(Intent.CATEGORY_HOME)
+                          }
+                          val res = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                          res?.activityInfo?.packageName == packageName
+                      } catch (e: Exception) { false }
+                  }
+
+                  @JavascriptInterface
+                  fun requestDefaultLauncher() {
+                      runOnUiThread {
+                          try {
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                  val rm = getSystemService(Context.ROLE_SERVICE) as RoleManager
+                                  if (rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
+                                      startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME), 1001)
+                                      return@runOnUiThread
+                                  }
+                              }
+                              startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                          } catch (e: Exception) {
+                              openHomeSettings()
+                          }
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun openHomeSettings() {
+                      runOnUiThread {
+                          try {
+                              startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                          } catch (e: Exception) {
+                              try {
+                                  startActivity(Intent(Settings.ACTION_SETTINGS))
+                              } catch (_: Exception) {}
+                          }
+                      }
+                  }
+
                   @JavascriptInterface
                   fun getApps(): String {
                       val cached = appsCache
